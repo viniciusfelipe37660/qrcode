@@ -19,6 +19,8 @@ type Registration = {
   checkIn: { checkedAt: string } | null;
 };
 
+const REFRESH_MS = 10_000;
+
 export default function EventPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const [event, setEvent] = useState<EventItem | null>(null);
@@ -26,11 +28,10 @@ export default function EventPage() {
   const [state, setState] = useState<"loading" | "ready" | "denied" | "missing">("loading");
   const [copied, setCopied] = useState(false);
 
-  const load = useCallback(async () => {
-    const [evRes, regRes] = await Promise.all([
-      fetch("/api/events"),
-      fetch(`/api/events/${eventId}/registrations`),
-    ]);
+  const load = useCallback(() => Promise.all([
+    fetch("/api/events"),
+    fetch(`/api/events/${eventId}/registrations`),
+  ]).then(async ([evRes, regRes]) => {
     if (evRes.status === 401 || regRes.status === 401 || regRes.status === 403) {
       return setState("denied");
     }
@@ -40,10 +41,17 @@ export default function EventPage() {
     setEvent(found);
     setRegs(await regRes.json());
     setState("ready");
-  }, [eventId]);
+  }), [eventId]);
 
   useEffect(() => {
     load().catch(() => setState("missing"));
+
+    // Mantém a lista em dia enquanto o scanner roda em outro aparelho.
+    // Uma falha isolada aqui é ignorada: a próxima tentativa atualiza.
+    const id = setInterval(() => {
+      if (!document.hidden) load().catch(() => {});
+    }, REFRESH_MS);
+    return () => clearInterval(id);
   }, [load]);
 
   async function copyLink() {
@@ -121,6 +129,7 @@ export default function EventPage() {
                 <th className="px-4 py-3 font-medium">Convidado</th>
                 <th className="px-4 py-3 font-medium">Email</th>
                 <th className="px-4 py-3 font-medium">Entrada</th>
+                <th className="px-4 py-3 font-medium">Ingresso</th>
               </tr>
             </thead>
             <tbody>
@@ -145,6 +154,11 @@ export default function EventPage() {
                         Pendente
                       </span>
                     )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <Link href={`/ingresso/${r.id}`} target="_blank" className={ghost}>
+                      Abrir
+                    </Link>
                   </td>
                 </tr>
               ))}

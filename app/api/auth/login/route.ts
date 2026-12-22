@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword, createSessionToken, setSessionCookie } from "@/lib/auth";
+import { rateLimit } from "@/lib/rateLimit";
+import { cleanText } from "@/lib/validation";
 
 export async function POST(request: NextRequest) {
+  const limited = rateLimit(request, "login", 10, 15 * 60 * 1000);
+  if (limited) return limited;
+
   const body = await request.json().catch(() => null);
-  const { email, password } = body ?? {};
+  const email = cleanText(body?.email);
+  const password = typeof body?.password === "string" ? body.password : "";
 
   if (!email || !password) {
     return NextResponse.json(

@@ -40,6 +40,8 @@ const FLASH_MS = 1300;
 const MAX_HISTORY = 12;
 const MAX_SEARCH_RESULTS = 8;
 
+const nowMs = () => Date.now();
+
 export default function CheckinScannerPage() {
   const params = useParams<{ eventId: string }>();
   const eventId = params.eventId;
@@ -75,15 +77,18 @@ export default function CheckinScannerPage() {
       .slice(0, MAX_SEARCH_RESULTS);
   }, [search, registrations]);
 
-  const loadRegistrations = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/events/${eventId}/registrations`);
-      if (res.ok) setRegistrations(await res.json());
-    } catch {
-      // A lista de convidados é só um apoio (contador + busca manual) —
-      // se falhar, o scanner por QR continua funcionando normalmente.
-    }
-  }, [eventId]);
+  const loadRegistrations = useCallback(
+    () =>
+      fetch(`/api/events/${eventId}/registrations`)
+        .then(async (res) => {
+          if (res.ok) setRegistrations(await res.json());
+        })
+        .catch(() => {
+          // A lista de convidados é só um apoio (contador + busca manual) —
+          // se falhar, o scanner por QR continua funcionando normalmente.
+        }),
+    [eventId]
+  );
 
   useEffect(() => {
     loadRegistrations();
@@ -168,7 +173,7 @@ export default function CheckinScannerPage() {
     const response = await fetch("/api/checkin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, eventId }),
     });
     const data = await response.json().catch(() => ({}));
 
@@ -250,7 +255,7 @@ export default function CheckinScannerPage() {
   }
 
   async function handleScan(token: string) {
-    const now = Date.now();
+    const now = nowMs();
 
     // Ignora silenciosamente o MESMO QR se ele ainda estiver na mira dentro
     // do cooldown — evita repetir "já utilizado" logo após um sucesso.

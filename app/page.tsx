@@ -224,11 +224,17 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/events");
-    if (res.status === 401) return onLogout();
-    setEvents(await res.json());
-  }, [onLogout]);
+  // Momento em que o painel abriu: separa eventos futuros dos já realizados
+  const [now] = useState(() => Date.now());
+
+  const load = useCallback(
+    () =>
+      fetch("/api/events").then(async (res) => {
+        if (res.status === 401) return onLogout();
+        setEvents(await res.json());
+      }),
+    [onLogout]
+  );
 
   useEffect(() => {
     load().catch(() => setError("Não foi possível carregar os eventos"));
@@ -239,8 +245,8 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
     [events]
   );
   const upcoming = useMemo(
-    () => events?.filter((e) => new Date(e.startsAt).getTime() > Date.now()).length ?? 0,
-    [events]
+    () => events?.filter((e) => new Date(e.startsAt).getTime() > now).length ?? 0,
+    [events, now]
   );
 
   async function createEvent(e: FormEvent<HTMLFormElement>) {
@@ -321,7 +327,7 @@ function Dashboard({ user, onLogout }: { user: User; onLogout: () => void }) {
           ) : (
             <ul className="space-y-3">
               {events.map((ev) => {
-                const isPast = new Date(ev.startsAt).getTime() < Date.now();
+                const isPast = new Date(ev.startsAt).getTime() < now;
                 return (
                   <li key={ev.id}>
                     <Link

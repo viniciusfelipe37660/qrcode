@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyQrToken } from "@/lib/qrToken";
 import { getCurrentUserId } from "@/lib/auth";
+import { cleanText } from "@/lib/validation";
 
 export async function POST(request: NextRequest) {
   const userId = await getCurrentUserId();
@@ -10,7 +11,13 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => null);
-  const { token, registrationId: manualRegistrationId } = body ?? {};
+  const eventId = cleanText(body?.eventId);
+  const token = cleanText(body?.token, 500);
+  const manualRegistrationId = cleanText(body?.registrationId);
+
+  if (!eventId) {
+    return NextResponse.json({ error: "Evento não informado" }, { status: 400 });
+  }
   if (!token && !manualRegistrationId) {
     return NextResponse.json(
       { error: "Token ou inscrição não informados" },
@@ -23,15 +30,13 @@ export async function POST(request: NextRequest) {
   // 2) "registrationId": busca manual feita pelo organizador logado (QR
   //    ilegível, celular quebrado etc.) — só é aceito porque quem chama
   //    aqui já está autenticado como o dono do evento (checado abaixo).
-  let targetRegistrationId: string;
+  let targetRegistrationId = manualRegistrationId ?? "";
   if (token) {
     const result = verifyQrToken(token);
     if (!result.valid) {
       return NextResponse.json({ error: "QR code inválido" }, { status: 400 });
     }
     targetRegistrationId = result.registrationId;
-  } else {
-    targetRegistrationId = manualRegistrationId;
   }
 
   const registration = await prisma.registration.findUnique({
@@ -50,6 +55,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Sem permissão para este evento" },
       { status: 403 }
+    );
+  }
+
+  // O QR é autêntico, mas foi emitido para outro evento do mesmo organizador
+  if (registration.eventId !== eventId) {
+    return NextResponse.json(
+      { error: `Ingresso de outro evento: ${registration.event.name}` },
+      { status: 422 }
     );
   }
 
