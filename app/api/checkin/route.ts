@@ -10,18 +10,32 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => null);
-  const { token } = body ?? {};
-  if (!token) {
-    return NextResponse.json({ error: "Token não informado" }, { status: 400 });
+  const { token, registrationId: manualRegistrationId } = body ?? {};
+  if (!token && !manualRegistrationId) {
+    return NextResponse.json(
+      { error: "Token ou inscrição não informados" },
+      { status: 400 }
+    );
   }
 
-  const result = verifyQrToken(token);
-  if (!result.valid) {
-    return NextResponse.json({ error: "QR code inválido" }, { status: 400 });
+  // Duas formas de identificar quem está entrando:
+  // 1) "token": veio do QR code (assinado, é o caminho normal).
+  // 2) "registrationId": busca manual feita pelo organizador logado (QR
+  //    ilegível, celular quebrado etc.) — só é aceito porque quem chama
+  //    aqui já está autenticado como o dono do evento (checado abaixo).
+  let targetRegistrationId: string;
+  if (token) {
+    const result = verifyQrToken(token);
+    if (!result.valid) {
+      return NextResponse.json({ error: "QR code inválido" }, { status: 400 });
+    }
+    targetRegistrationId = result.registrationId;
+  } else {
+    targetRegistrationId = manualRegistrationId;
   }
 
   const registration = await prisma.registration.findUnique({
-    where: { id: result.registrationId },
+    where: { id: targetRegistrationId },
     include: { event: true, checkIn: true },
   });
 
@@ -50,20 +64,38 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const checkIn = await prisma.checkIn.create({
-    data: { registrationId: registration.id },
-  });
+  try {
+    // create + update juntos: ou grava os dois ou nenhum
+    const [checkIn] = await prisma.$transaction([
+      prisma.checkIn.create({ data: { registrationId: registration.id } }),
+      prisma.registration.update({
+        where: { id: registration.id },
+        data: { status: "CHECKED_IN" },
+      }),
+    ]);
 
-  await prisma.registration.update({
-    where: { id: registration.id },
-    data: { status: "CHECKED_IN" },
-  });
-
-  return NextResponse.json({
-    ok: true,
-    name: registration.name,
-    email: registration.email,
-    eventName: registration.event.name,
-    checkedAt: checkIn.checkedAt,
-  });
+    return NextResponse.json({
+      ok: true,
+      name: registration.name,
+      email: registration.email,
+      eventName: registration.event.name,
+      checkedAt: checkIn.checkedAt,
+    });
+  } catch (err) {
+    // P2002 = violação de unique: outro scan do mesmo QR chegou primeiro
+    if ((err as { code?: string }).code === "P2002") {
+      const existing = await prisma.checkIn.findUnique({
+        where: { registrationId: registration.id },
+      });
+      return NextResponse.json(
+        {
+          error: "QR code já utilizado",
+          name: registration.name,
+          alreadyCheckedInAt: existing?.checkedAt ?? new Date(),
+        },
+        { status: 409 }
+      );
+    }
+    throw err;
+  }
 }
