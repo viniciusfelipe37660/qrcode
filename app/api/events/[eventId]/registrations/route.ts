@@ -4,6 +4,8 @@ import QRCode from "qrcode";
 import { prisma } from "@/lib/prisma";
 import { generateQrToken } from "@/lib/qrToken";
 import { getCurrentUserId } from "@/lib/auth";
+import { rateLimit } from "@/lib/rateLimit";
+import { cleanText, isEmail } from "@/lib/validation";
 
 interface RouteParams {
   params: Promise<{ eventId: string }>;
@@ -15,10 +17,15 @@ interface RouteParams {
  * correspondente, devolvidos na hora pro convidado guardar/imprimir.
  */
 export async function POST(request: NextRequest, { params }: RouteParams) {
+  // Limite folgado: vários convidados podem se inscrever pela mesma rede
+  const limited = rateLimit(request, "inscricao", 30, 10 * 60 * 1000);
+  if (limited) return limited;
+
   const { eventId } = await params;
 
   const body = await request.json().catch(() => null);
-  const { name, email } = body ?? {};
+  const name = cleanText(body?.name);
+  const email = cleanText(body?.email)?.toLowerCase();
 
   if (!name || !email) {
     return NextResponse.json(
@@ -26,29 +33,42 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       { status: 400 }
     );
   }
+  if (!isEmail(email)) {
+    return NextResponse.json({ error: "Email inválido" }, { status: 400 });
+  }
 
   const event = await prisma.event.findUnique({ where: { id: eventId } });
   if (!event) {
     return NextResponse.json({ error: "Evento não encontrado" }, { status: 404 });
   }
 
-  // O token final depende do id da inscrição, então criamos primeiro com um
-  // valor temporário (só pra satisfazer a coluna única) e atualizamos em seguida.
-  const registration = await prisma.registration.create({
-    data: {
-      name,
-      email,
-      eventId,
-      token: randomUUID(), // placeholder temporário, substituído abaixo
-    },
+  // Id aleatório gerado aqui: o token depende dele, e o link do ingresso
+  // (/ingresso/<id>) não pode ser adivinhável.
+  const registrationId = randomUUID();
+  const qrToken = generateQrToken(registrationId);
+
+  // A trava faz inscrições simultâneas do mesmo email no mesmo evento
+  // esperarem uma pela outra; é liberada sozinha no fim da transação.
+  const registration = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${eventId}:${email}`}, 0))`;
+
+    const existing = await tx.registration.findFirst({ where: { eventId, email } });
+    if (existing) return null;
+
+    return tx.registration.create({
+      data: { id: registrationId, name, email, eventId, token: qrToken },
+    });
   });
 
-  const qrToken = generateQrToken(registration.id);
-
-  const updated = await prisma.registration.update({
-    where: { id: registration.id },
-    data: { token: qrToken },
-  });
+  if (!registration) {
+    return NextResponse.json(
+      {
+        error:
+          "Este email já está inscrito neste evento. Se perdeu o ingresso, peça o link ao organizador.",
+      },
+      { status: 409 }
+    );
+  }
 
   // Gera o QR code como imagem PNG codificada em base64 (data URL),
   // pronta pra exibir direto num <img> no frontend, sem precisar de outro arquivo.
@@ -60,10 +80,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
   return NextResponse.json(
     {
-      registrationId: updated.id,
-      name: updated.name,
-      email: updated.email,
-      eventId: updated.eventId,
+      registrationId: registration.id,
+      name: registration.name,
+      email: registration.email,
+      eventId: registration.eventId,
       eventName: event.name,
       qrCodeDataUrl,
     },
