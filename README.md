@@ -6,6 +6,14 @@ Inscrição e check-in de eventos com QR code assinado no servidor. O organizado
 
 **Site:** https://qrcode-tan-ten.vercel.app
 
+## Telas
+
+Scanner no celular: a primeira leitura confirma a entrada, e a segunda do mesmo ingresso é recusada.
+
+| Primeira leitura | Segunda leitura |
+| --- | --- |
+| <img src="docs/checkin-confirmado.jpeg" width="280" alt="Scanner no celular com o check-in do convidado confirmado"> | <img src="docs/ja-utilizado.jpeg" width="280" alt="Tela laranja com o aviso de QR code já utilizado"> |
+
 ## Funcionalidades
 
 - Conta de organizador e painel de eventos
